@@ -51,7 +51,7 @@ export default function manifest(): MetadataRoute.Manifest {
         name: "Mis apuestas",
         short_name: "Apuestas",
         url: "/apuestas?source=shortcut",
-        icons: [{ src: "https://github.com/alexglezroku-maker/appstaticnew/blob/main/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+        icons: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
       },
     ],
   };
