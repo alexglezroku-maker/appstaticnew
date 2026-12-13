@@ -37,8 +37,16 @@ interface InstallCtx {
 const Auth = createContext<AuthCtx | null>(null);
 const Install = createContext<InstallCtx | null>(null);
 
-export const useAuth = () => useContext(Auth)!;
-export const useInstall = () => useContext(Install)!;
+export function useAuth() {
+  const ctx = useContext(Auth);
+  if (!ctx) throw new Error("useAuth debe usarse dentro de <Providers>");
+  return ctx;
+}
+export function useInstall() {
+  const ctx = useContext(Install);
+  if (!ctx) throw new Error("useInstall debe usarse dentro de <Providers>");
+  return ctx;
+}
 
 interface BIPEvent extends Event {
   prompt: () => Promise<void>;
@@ -47,29 +55,46 @@ interface BIPEvent extends Event {
 
 export default function Providers({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [resumen, setResumen] = useState<Resumen>({ aciertos: 0, fallos: 0, pendientes: 0 });
+  const [resumen, setResumen] = useState<Resumen>({
+    aciertos: 0,
+    fallos: 0,
+    pendientes: 0,
+  });
   const [loading, setLoading] = useState(true);
   const [deferred, setDeferred] = useState<BIPEvent | null>(null);
   const [installed, setInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
 
   const refresh = useCallback(async () => {
+    const ctrl = new AbortController();
     try {
-      const r = await fetch("/api/me", { cache: "no-store" });
+      const r = await fetch("/api/me", {
+        cache: "no-store",
+        signal: ctrl.signal,
+      });
       const j = await r.json();
       setUser(j.user ?? null);
       if (j.resumen) setResumen(j.resumen);
-    } catch {
-      /* offline */
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") {
+        /* offline u otro: no rompemos la UI */
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
   const logout = useCallback(async () => {
-    await fetch("/api/auth", { method: "DELETE" });
-    setUser(null);
-    setResumen({ aciertos: 0, fallos: 0, pendientes: 0 });
+    try {
+      const r = await fetch("/api/auth", { method: "DELETE" });
+      if (!r.ok) throw new Error("No se pudo cerrar sesión");
+      setUser(null);
+      setResumen({ aciertos: 0, fallos: 0, pendientes: 0 });
+    } catch {
+      // Si falla, al menos limpiamos estado local; la cookie puede seguir.
+      setUser(null);
+      setResumen({ aciertos: 0, fallos: 0, pendientes: 0 });
+    }
   }, []);
 
   useEffect(() => {
@@ -86,6 +111,7 @@ export default function Providers({ children }: { children: ReactNode }) {
       (navigator as unknown as { standalone?: boolean }).standalone === true;
     setInstalled(standalone);
     setIsIOS(/iphone|ipad|ipod/i.test(navigator.userAgent));
+
     const onBip = (e: Event) => {
       e.preventDefault();
       setDeferred(e as BIPEvent);
@@ -104,9 +130,14 @@ export default function Providers({ children }: { children: ReactNode }) {
 
   const install = useCallback(async () => {
     if (!deferred) return;
-    await deferred.prompt();
-    await deferred.userChoice;
-    setDeferred(null);
+    try {
+      await deferred.prompt();
+      await deferred.userChoice;
+    } catch {
+      /* usuario canceló o prompt ya usado */
+    } finally {
+      setDeferred(null);
+    }
   }, [deferred]);
 
   const authValue = useMemo(
