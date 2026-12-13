@@ -34,12 +34,19 @@
   from { transform: translateY(100%); }
   to { transform: translateY(0); }
 }
+@keyframes sheet-out {
+  from { transform: translateY(0); }
+  to { transform: translateY(100%); }
+}
 @keyframes pulse-dot {
   0%, 100% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.55); }
   50% { box-shadow: 0 0 0 7px rgba(34, 211, 238, 0); }
 }
 
-html { color-scheme: dark; -webkit-tap-highlight-color: transparent; }
+html {
+  color-scheme: dark;
+  -webkit-tap-highlight-color: transparent;
+}
 
 body {
   min-height: 100dvh;
@@ -52,11 +59,24 @@ body {
   font-family: var(--font-sans);
   overscroll-behavior-y: none;
   -webkit-font-smoothing: antialiased;
+  /* Evita saltos de layout al animar números */
+  font-variant-numeric: tabular-nums;
 }
 
 ::selection { background: rgba(34, 211, 238, 0.3); }
 * { scrollbar-width: none; }
 *::-webkit-scrollbar { display: none; }
+
+/* Foco visible accesible (no en :active, sí en teclado) */
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid rgba(34, 211, 238, 0.7);
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+}
+
+/* --------------------------------------------------------------- Utilidades */
+.tnum { font-variant-numeric: tabular-nums; }
 
 .card {
   background: linear-gradient(180deg, rgba(15, 24, 48, 0.75), rgba(10, 16, 32, 0.85));
@@ -64,8 +84,14 @@ body {
   border-radius: 1.5rem;
   backdrop-filter: blur(8px);
 }
-.card-hover { transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s; }
-.card-hover:hover { border-color: rgba(34, 211, 238, 0.45); }
+.card-hover {
+  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s, box-shadow 0.2s;
+  box-shadow: 0 8px 30px -18px rgba(0, 0, 0, 0.7);
+}
+.card-hover:hover {
+  border-color: rgba(34, 211, 238, 0.45);
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.18), 0 14px 40px -20px rgba(34, 211, 238, 0.35);
+}
 .card-hover:active { transform: scale(0.98); }
 
 .label {
@@ -75,6 +101,16 @@ body {
   color: var(--color-mute);
   font-weight: 600;
 }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 0.25rem;
+  font-size: 0.65rem; font-weight: 700; letter-spacing: 0.04em;
+  padding: 0.15rem 0.45rem; border-radius: 0.5rem;
+  background: rgba(22, 33, 63, 0.7);
+  border: 1px solid var(--color-line);
+  color: var(--color-mute);
+}
+.badge-live { color: #22d3ee; border-color: rgba(34, 211, 238, 0.35); background: rgba(34, 211, 238, 0.08); }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
@@ -100,9 +136,13 @@ body {
   animation: shimmer 1.6s linear infinite;
   border-radius: 1rem;
 }
+/* Skeleton con forma: úsalo como contenedor y mete .skeleton-line dentro */
+.skeleton-line { height: 0.75rem; border-radius: 0.5rem; }
+.skeleton-circle { border-radius: 9999px; }
 
 .live-dot { animation: pulse-dot 1.6s infinite; }
 .sheet { animation: sheet-in 0.32s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+.sheet-closing { animation: sheet-out 0.22s cubic-bezier(0.4, 0, 0.6, 1) both; }
 
 .input {
   width: 100%;
@@ -120,6 +160,24 @@ body {
 .safe-b { padding-bottom: max(env(safe-area-inset-bottom), 0px); }
 .safe-t { padding-top: env(safe-area-inset-top); }
 
+/* ---------------------------------------------------- Preferencias del usuario */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --color-mute: #a9bcdc;
+    --color-line: #2a3d68;
+  }
+  .card { background: #0a1020; }
+  .label { color: #c6d4ec; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .card { backdrop-filter: none; background: #0a1020; }
+  header, nav { backdrop-filter: none !important; }
 }
