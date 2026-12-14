@@ -1,5 +1,5 @@
 /* MaxStats service worker — offline shell, caché de assets y logos */
-const VERSION = "v1";
+const VERSION = "v2";
 const STATIC = `ms-static-${VERSION}`;
 const PAGES = `ms-pages-${VERSION}`;
 const IMAGES = `ms-images-${VERSION}`;
@@ -10,11 +10,19 @@ const PRECACHE = [
   "/icons/maskable-512.png",
 ];
 
+// Dominios de imágenes permitidos para cachear (evita tracking pixels de terceros)
+const IMAGE_HOSTS = new Set([
+  self.location.host,
+  "crests.football-data.org",
+]);
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(STATIC)
-      .then((c) => c.addAll(PRECACHE))
+      .then((c) =>
+        Promise.allSettled(PRECACHE.map((url) => c.add(url))),
+      )
       .then(() => self.skipWaiting()),
   );
 });
@@ -26,7 +34,10 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k.startsWith("ms-") && ![STATIC, PAGES, IMAGES].includes(k))
+            .filter(
+              (k) =>
+                k.startsWith("ms-") && ![STATIC, PAGES, IMAGES].includes(k),
+            )
             .map((k) => caches.delete(k)),
         ),
       )
@@ -39,11 +50,29 @@ async function staleWhileRevalidate(cacheName, request) {
   const cached = await cache.match(request);
   const network = fetch(request)
     .then((res) => {
-      if (res && (res.ok || res.type === "opaque")) cache.put(request, res.clone());
+      if (res && (res.ok || res.type === "opaque")) {
+        cache.put(request, res.clone()).catch(() => {});
+      }
       return res;
     })
     .catch(() => cached);
   return cached || network;
+}
+
+// Navegación con timeout: si la red tarda > 3.5s, cae a caché/offline
+function fetchWithTimeout(request, ms = 3500) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("timeout")), ms);
+    fetch(request)
+      .then((res) => {
+        clearTimeout(t);
+        resolve(res);
+      })
+      .catch((err) => {
+        clearTimeout(t);
+        reject(err);
+      });
+  });
 }
 
 self.addEventListener("fetch", (event) => {
@@ -52,37 +81,53 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
 
   // API: siempre red (datos en vivo)
-  if (url.origin === self.location.origin && url.pathname.startsWith("/api/")) return;
+  if (url.origin === self.location.origin && url.pathname.startsWith("/api/")) {
+    return;
+  }
 
-  // Navegación: red primero, luego caché, luego pantalla offline
+  // Navegación: red primero (con timeout), luego caché, luego offline
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req)
+      fetchWithTimeout(req)
         .then((res) => {
           const copy = res.clone();
-          caches.open(PAGES).then((c) => c.put(req, copy));
+          caches
+            .open(PAGES)
+            .then((c) => c.put(req, copy))
+            .catch(() => {});
           return res;
         })
-        .catch(async () => (await caches.match(req)) || (await caches.match("/offline.html"))),
+        .catch(
+          async () =>
+            (await caches.match(req)) ||
+            (await caches.match("/offline.html")) ||
+            Response.error(),
+        ),
     );
     return;
   }
 
-  // Logos de equipos / ligas (crests.football-data.org) y otras imágenes
-  if (req.destination === "image") {
+  // Imágenes (allowlist de dominios)
+  if (req.destination === "image" && IMAGE_HOSTS.has(url.host)) {
     event.respondWith(staleWhileRevalidate(IMAGES, req));
     return;
   }
 
   // Assets estáticos de Next
-  if (url.origin === self.location.origin && url.pathname.startsWith("/_next/static/")) {
+  if (
+    url.origin === self.location.origin &&
+    url.pathname.startsWith("/_next/static/")
+  ) {
     event.respondWith(
       caches.match(req).then(
         (hit) =>
           hit ||
           fetch(req).then((res) => {
             const copy = res.clone();
-            caches.open(STATIC).then((c) => c.put(req, copy));
+            caches
+              .open(STATIC)
+              .then((c) => c.put(req, copy))
+              .catch(() => {});
             return res;
           }),
       ),
@@ -95,35 +140,42 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
-// Notificaciones push (preparado para cuando se active un servicio de push)
+// Notificaciones push
 self.addEventListener("push", (event) => {
   let data = { title: "MaxStats", body: "Tienes novedades en tus apuestas." };
   try {
     if (event.data) data = { ...data, ...event.data.json() };
   } catch (_) {}
   event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
-      data: { url: data.url || "/apuestas" },
-    }),
+    self.registration
+      .showNotification(data.title, {
+        body: data.body,
+        icon: "/icons/icon-192.png",
+        badge: "/icons/icon-192.png",
+        data: { url: data.url || "/apuestas" },
+      })
+      .catch(() => {}),
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const target = (event.notification.data && event.notification.data.url) || "/";
+  const target =
+    (event.notification.data && event.notification.data.url) || "/";
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
-      for (const c of list) {
-        if ("focus" in c) {
-          c.navigate(target);
-          return c.focus();
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((list) => {
+        for (const c of list) {
+          if ("focus" in c) {
+            try {
+              c.navigate(target);
+            } catch (_) {}
+            return c.focus();
+          }
         }
-      }
-      return self.clients.openWindow(target);
-    }),
+        return self.clients.openWindow(target);
+      }),
   );
 });
 
