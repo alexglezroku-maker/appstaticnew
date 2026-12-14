@@ -6,8 +6,16 @@ import { predicciones, usuarios } from "@/db/schema";
 import { ready } from "./ready";
 
 const COOKIE = "ms_session";
-const SECRET =
-  process.env.SESSION_SECRET || process.env.TELEGRAM_TOKEN || "maxstats-dev-secret-change-me";
+
+// En producción, SESSION_SECRET es obligatorio. Nunca uses el default.
+const SECRET = (() => {
+  const s = process.env.SESSION_SECRET || process.env.TELEGRAM_TOKEN;
+  if (s) return s;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("SESSION_SECRET (o TELEGRAM_TOKEN) es obligatorio en producción");
+  }
+  return "maxstats-dev-secret-change-me";
+})();
 
 const mac = (v: string) => createHmac("sha256", SECRET).update(v).digest("base64url");
 
@@ -47,7 +55,11 @@ export async function getUser() {
   const id = await getSessionId();
   if (id == null) return null;
   await ready();
-  const u = await db.select().from(usuarios).where(eq(usuarios.userId, id)).limit(1);
+  const u = await db
+    .select()
+    .from(usuarios)
+    .where(eq(usuarios.userId, id))
+    .limit(1);
   let username = u[0]?.username ?? null;
   if (!u[0]) {
     const p = await db
