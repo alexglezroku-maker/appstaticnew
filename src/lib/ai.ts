@@ -1,5 +1,5 @@
 // Gemini por REST (sin dependencias). Solo explica números ya calculados.
-const MODELOS = ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-flash-latest"];
+const MODELOS = ["gemini-3.8-flash"];
 
 export async function gemini(prompt: string): Promise<string | null> {
   const key = process.env.GEMINI_KEY;
