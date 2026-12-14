@@ -4,7 +4,13 @@ import { predicciones } from "@/db/schema";
 import { AnalisisError, getAnalisis } from "@/lib/analysis";
 import { getCompeticion, limpiarNombre } from "@/lib/competitions";
 import { getMatchesByIds } from "@/lib/football";
-import { MERCADOS, etiquetaSeleccion, probACuota, probDeSeleccion, verificarSeleccion } from "@/lib/markets";
+import {
+  MERCADOS,
+  etiquetaSeleccion,
+  probACuota,
+  probDeSeleccion,
+  verificarSeleccion,
+} from "@/lib/markets";
 import { ready } from "@/lib/ready";
 import { getSessionId } from "@/lib/session";
 
@@ -13,7 +19,9 @@ export const maxDuration = 120;
 
 export async function GET() {
   const uid = await getSessionId();
-  if (uid == null) return Response.json({ error: "No autenticado" }, { status: 401 });
+  if (uid == null)
+    return Response.json({ error: "No autenticado" }, { status: 401 });
+
   try {
     await ready();
     const rows = await db
@@ -33,26 +41,48 @@ export async function GET() {
     for (const r of rows) {
       let estado = r.estado ?? "pendiente";
       let resultado = r.resultadoReal;
-      let live: { status: string; fh: number | null; fa: number | null; utcDate: string } | null = null;
+      let live: {
+        status: string;
+        fh: number | null;
+        fa: number | null;
+        utcDate: string;
+      } | null = null;
       const m = r.matchId ? byId.get(r.matchId) : undefined;
       if (estado === "pendiente" && m) {
         const fh = m.score?.fullTime?.home ?? null;
         const fa = m.score?.fullTime?.away ?? null;
         live = { status: m.status, fh, fa, utcDate: m.utcDate };
-        if (m.status === "FINISHED" && fh != null && fa != null && r.mercado && r.seleccion) {
+        if (
+          m.status === "FINISHED" &&
+          fh != null &&
+          fa != null &&
+          r.mercado &&
+          r.seleccion
+        ) {
           const ok = verificarSeleccion(r.mercado, r.seleccion, fh, fa);
           if (ok !== null) {
             estado = ok ? "acierto" : "fallo";
             resultado = `${fh}-${fa}`;
-            await db
-              .update(predicciones)
-              .set({
-                estado,
-                resultadoReal: resultado,
-                verificadoEn: new Date().toISOString(),
-                notificado: 1,
-              })
-              .where(and(eq(predicciones.id, r.id), eq(predicciones.estado, "pendiente")));
+            try {
+              await db
+                .update(predicciones)
+                .set({
+                  estado,
+                  resultadoReal: resultado,
+                  verificadoEn: new Date().toISOString(),
+                  notificado: 1,
+                })
+                .where(
+                  and(
+                    eq(predicciones.id, r.id),
+                    eq(predicciones.estado, "pendiente"),
+                  ),
+                );
+            } catch (e) {
+              // Si el update falla, no rompemos la respuesta: el estado se
+              // recalculará en el siguiente poll.
+              console.error("verificar update failed", e);
+            }
           }
         }
       }
@@ -78,13 +108,19 @@ export async function GET() {
     }
     return Response.json({ items });
   } catch (e) {
-    return Response.json({ error: (e as Error).message }, { status: 500 });
+    console.error("GET /api/apuestas failed", e);
+    return Response.json({ error: "Error interno" }, { status: 500 });
   }
 }
 
 export async function POST(req: Request) {
   const uid = await getSessionId();
-  if (uid == null) return Response.json({ error: "Inicia sesión para registrar apuestas" }, { status: 401 });
+  if (uid == null)
+    return Response.json(
+      { error: "Inicia sesión para registrar apuestas" },
+      { status: 401 },
+    );
+
   try {
     await ready();
     const b = await req.json().catch(() => ({}));
@@ -92,16 +128,23 @@ export async function POST(req: Request) {
     const liga = String(b.liga ?? "");
     const mercado = String(b.mercado ?? "");
     const seleccion = String(b.seleccion ?? "");
-    if (!Number.isInteger(matchId) || !getCompeticion(liga) || !MERCADOS[mercado]) {
+
+    if (
+      !Number.isInteger(matchId) ||
+      !getCompeticion(liga) ||
+      !MERCADOS[mercado]
+    ) {
       return Response.json({ error: "Datos inválidos" }, { status: 400 });
     }
     if (!MERCADOS[mercado].opciones.some((o) => o.key === seleccion)) {
       return Response.json({ error: "Selección inválida" }, { status: 400 });
     }
+
     const a = await getAnalisis(matchId, liga);
     if (new Date(a.info.utcDate).getTime() <= Date.now()) {
       return Response.json({ error: "El partido ya comenzó" }, { status: 409 });
     }
+
     const dup = await db
       .select({ id: predicciones.id })
       .from(predicciones)
@@ -115,15 +158,22 @@ export async function POST(req: Request) {
         ),
       )
       .limit(1);
-    if (dup[0]) return Response.json({ error: "Ya registraste esta apuesta" }, { status: 409 });
+    if (dup[0])
+      return Response.json(
+        { error: "Ya registraste esta apuesta" },
+        { status: 409 },
+      );
 
     const p = probDeSeleccion(mercado, seleccion, a.prob);
     const cuota = probACuota(p);
+
+    // username del usuario: primero en usuarios, si no en predicciones previas
     const me = await db
       .select({ u: predicciones.username })
       .from(predicciones)
       .where(eq(predicciones.userId, uid))
       .limit(1);
+
     const ins = await db
       .insert(predicciones)
       .values({
@@ -153,9 +203,21 @@ export async function POST(req: Request) {
         creadaEn: new Date().toISOString(),
       })
       .returning({ id: predicciones.id });
+
     return Response.json({ ok: true, id: ins[0].id, cuota, prob: p });
   } catch (e) {
-    const status = e instanceof AnalisisError ? e.status : 500;
-    return Response.json({ error: (e as Error).message }, { status });
+    // Violación de índice único parcial → duplicado
+    const code = (e as { code?: string }).code;
+    if (code === "23505") {
+      return Response.json(
+        { error: "Ya registraste esta apuesta" },
+        { status: 409 },
+      );
+    }
+    if (e instanceof AnalisisError) {
+      return Response.json({ error: e.message }, { status: e.status });
+    }
+    console.error("POST /api/apuestas failed", e);
+    return Response.json({ error: "Error interno" }, { status: 500 });
   }
 }
