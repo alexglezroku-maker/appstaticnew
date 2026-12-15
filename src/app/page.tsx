@@ -33,7 +33,6 @@ export default function Home() {
   const [hideInstall, setHideInstall] = useState(true);
 
   useEffect(() => {
-    // Dismiss con fecha: 7 días
     const until = Number(localStorage.getItem(DISMISS_KEY) || 0);
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setHideInstall(Date.now() < until);
@@ -73,7 +72,6 @@ export default function Home() {
         </div>
       )}
 
-      {/* Hero */}
       <section className="card animate-fade-up relative overflow-hidden p-6">
         <div
           aria-hidden
@@ -120,7 +118,7 @@ export default function Home() {
           )}
         </div>
         <div className="relative mt-6 flex gap-3">
-          <Link href="/ligas" className="btn btn-primary flex-1">
+          <Link href="/deportes" className="btn btn-primary flex-1">
             Analizar partido <ArrowRight size={17} aria-hidden />
           </Link>
           {user ? (
@@ -138,15 +136,14 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Competiciones */}
       <section>
         <SectionTitle
           right={
             <Link
-              href="/ligas"
+              href="/deportes"
               className="flex items-center text-xs font-semibold text-cyan-300"
             >
-              Ver todas <ChevronRight size={14} aria-hidden />
+              Todos los deportes <ChevronRight size={14} aria-hidden />
             </Link>
           }
         >
@@ -169,7 +166,6 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Cómo funciona */}
       <section>
         <SectionTitle>Cómo funciona</SectionTitle>
         <div className="grid grid-cols-2 gap-3">
