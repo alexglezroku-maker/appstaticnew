@@ -3,7 +3,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Check, TriangleAlert, X } from "lucide-react";
 
-/* ------------------------------------------------------------------ Ring */
 export function Ring({
   value,
   size = 96,
@@ -19,7 +18,6 @@ export function Ring({
   children?: ReactNode;
   from?: string;
   to?: string;
-  /** Si true, el color cambia según el valor (rojo <40, ámbar 40–60, cyan >60). */
   colorByValue?: boolean;
 }) {
   const id = useId().replace(/:/g, "");
@@ -87,7 +85,6 @@ export function Ring({
   );
 }
 
-/* ------------------------------------------------------------------- Bar */
 export function Bar({
   value,
   color = "#22d3ee",
@@ -99,7 +96,6 @@ export function Bar({
   color?: string;
   height?: number;
   delay?: number;
-  /** Opcional: dibuja una línea de referencia en el porcentaje indicado. */
   marker?: number;
 }) {
   const [w, setW] = useState(0);
@@ -133,7 +129,6 @@ export function Bar({
   );
 }
 
-/* -------------------------------------------------------------- ErrorBox */
 export function ErrorBox({
   message,
   onRetry,
@@ -144,7 +139,7 @@ export function ErrorBox({
   return (
     <div className="card animate-pop flex flex-col items-center gap-3 p-6 text-center">
       <span className="grid h-12 w-12 place-items-center rounded-full bg-amber-300/10 text-amber-300">
-        <TriangleAlert size={24} strokeWidth={1.7} />
+        <TriangleAlert size={24} strokeWidth={1.7} aria-hidden />
       </span>
       <p className="text-sm text-mute">{message}</p>
       {onRetry && (
@@ -156,7 +151,6 @@ export function ErrorBox({
   );
 }
 
-/* ----------------------------------------------------------- SectionTitle */
 export function SectionTitle({
   children,
   right,
@@ -172,7 +166,6 @@ export function SectionTitle({
   );
 }
 
-/* --------------------------------------------------------------- Spinner */
 export function Spinner({ size = 14 }: { size?: number }) {
   return (
     <span
@@ -183,7 +176,6 @@ export function Spinner({ size = 14 }: { size?: number }) {
   );
 }
 
-/* ----------------------------------------------------------------- Toast */
 type ToastItem = { id: number; text: string; kind?: "ok" | "error" };
 
 export function useToast() {
@@ -211,7 +203,11 @@ export function useToast() {
               : "border-cyan-300/30 bg-ink-800/90 text-slate-100"
           }`}
         >
-          {t.kind === "error" ? <X size={15} /> : <Check size={15} />}
+          {t.kind === "error" ? (
+            <X size={15} aria-hidden />
+          ) : (
+            <Check size={15} aria-hidden />
+          )}
           {t.text}
         </div>
       ))}
@@ -221,5 +217,4 @@ export function useToast() {
   return { push, ToastHost };
 }
 
-/* ------------------------------------------------------------------ Misc */
 export { hora, diaLargo, fechaLocal, fechaAjustada, tzLabel, TZ } from "@/lib/time";
