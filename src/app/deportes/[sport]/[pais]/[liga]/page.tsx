@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ErrorBox } from "@/components/ui";
+import SearchInput from "@/components/SearchInput";
+import { matches } from "@/lib/normalize";
 import { diaLargo, hora } from "@/lib/time";
 
 interface FixtureTeam {
@@ -28,17 +31,40 @@ export default function Partidos() {
   const sp = useSearchParams();
   const season = sp.get("season") ?? "";
   const [partidos, setPartidos] = useState<Fixture[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
 
   useEffect(() => {
-    if (!season) return;
-    fetch(`/api/sports/${sport}/ligas/${liga}/partidos?season=${season}`)
-      .then((r) => r.json())
-      .then((j) => setPartidos(j.partidos ?? []))
-      .catch(() => setPartidos([]));
+    if (!sport || !liga || !season) return;
+    setError(null);
+    setPartidos(null);
+    fetch(`/api/sports/${sport}/ligas/${liga}/partidos?season=${season}`, {
+      cache: "no-store",
+    })
+      .then(async (r) => {
+        const text = await r.text();
+        let j: { partidos?: Fixture[]; error?: string } = {};
+        try {
+          j = text ? JSON.parse(text) : {};
+        } catch {
+          throw new Error(`Respuesta no JSON (status ${r.status})`);
+        }
+        if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
+        setPartidos(j.partidos ?? []);
+      })
+      .catch((e) => setError((e as Error).message));
   }, [sport, liga, season]);
 
+  const filtrados = useMemo(() => {
+    if (!partidos) return null;
+    if (!q.trim()) return partidos;
+    return partidos.filter(
+      (p) => matches(p.home.name, q) || matches(p.away.name, q),
+    );
+  }, [partidos, q]);
+
   const grupos: Record<string, Fixture[]> = {};
-  partidos?.forEach((p) => {
+  filtrados?.forEach((p) => {
     (grupos[diaLargo(p.date)] ??= []).push(p);
   });
 
@@ -55,13 +81,26 @@ export default function Partidos() {
         {decodeURIComponent(pais)} · Temporada {season}
       </p>
 
-      <div className="mt-6 space-y-6">
+      <div className="mt-4">
+        <SearchInput
+          value={q}
+          onChange={setQ}
+          placeholder="Buscar equipo…"
+        />
+      </div>
+
+      <div className="mt-4 space-y-6">
+        {error && <ErrorBox message={error} onRetry={() => location.reload()} />}
+
         {!partidos &&
+          !error &&
           [0, 1, 2].map((i) => <div key={i} className="skeleton h-24" />)}
 
-        {partidos && partidos.length === 0 && (
+        {filtrados && filtrados.length === 0 && !error && (
           <div className="card p-6 text-center text-sm text-mute">
-            No hay partidos próximos.
+            {q
+              ? `Sin partidos para “${q}”.`
+              : "No hay partidos próximos."}
           </div>
         )}
 
