@@ -10,7 +10,6 @@ const PRECACHE = [
   "/icons/maskable-512.png",
 ];
 
-// Dominios de imágenes permitidos para cachear (evita tracking pixels de terceros)
 const IMAGE_HOSTS = new Set([
   self.location.host,
   "crests.football-data.org",
@@ -20,9 +19,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(STATIC)
-      .then((c) =>
-        Promise.allSettled(PRECACHE.map((url) => c.add(url))),
-      )
+      .then((c) => Promise.allSettled(PRECACHE.map((url) => c.add(url))))
       .then(() => self.skipWaiting()),
   );
 });
@@ -59,7 +56,6 @@ async function staleWhileRevalidate(cacheName, request) {
   return cached || network;
 }
 
-// Navegación con timeout: si la red tarda > 3.5s, cae a caché/offline
 function fetchWithTimeout(request, ms = 3500) {
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("timeout")), ms);
@@ -80,12 +76,10 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
 
-  // API: siempre red (datos en vivo)
   if (url.origin === self.location.origin && url.pathname.startsWith("/api/")) {
     return;
   }
 
-  // Navegación: red primero (con timeout), luego caché, luego offline
   if (req.mode === "navigate") {
     event.respondWith(
       fetchWithTimeout(req)
@@ -107,13 +101,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Imágenes (allowlist de dominios)
   if (req.destination === "image" && IMAGE_HOSTS.has(url.host)) {
     event.respondWith(staleWhileRevalidate(IMAGES, req));
     return;
   }
 
-  // Assets estáticos de Next
   if (
     url.origin === self.location.origin &&
     url.pathname.startsWith("/_next/static/")
@@ -140,7 +132,6 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
-// Notificaciones push
 self.addEventListener("push", (event) => {
   let data = { title: "MaxStats", body: "Tienes novedades en tus apuestas." };
   try {
@@ -181,16 +172,4 @@ self.addEventListener("notificationclick", (event) => {
 
 self.addEventListener("sync", (event) => {
   if (event.tag === "refresh-bets") {
-    event.waitUntil(fetch("/api/apuestas").catch(() => undefined));
-  }
-});
-
-self.addEventListener("periodicsync", (event) => {
-  if (event.tag === "refresh-bets") {
-    event.waitUntil(fetch("/api/apuestas").catch(() => undefined));
-  }
-});
-
-self.addEventListener("message", (event) => {
-  if (event.data === "SKIP_WAITING") self.skipWaiting();
-});
+    event.wait
