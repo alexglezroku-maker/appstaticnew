@@ -3,14 +3,16 @@ import { db } from "@/db";
 import { predicciones } from "@/db/schema";
 import { AnalisisError, getAnalisis } from "@/lib/analysis";
 import { getCompeticion, limpiarNombre } from "@/lib/competitions";
+import { getFixture } from "@/lib/fixtures";
 import { getMatchesByIds } from "@/lib/football";
+import { getSport } from "@/lib/sports";
 import {
-  MERCADOS,
   etiquetaSeleccion,
+  getMercado,
   probACuota,
   probDeSeleccion,
   verificarSeleccion,
-} from "@/lib/markets";
+} from "@/lib/markets-sports";
 import { ready } from "@/lib/ready";
 import { getSessionId } from "@/lib/session";
 
@@ -31,11 +33,45 @@ export async function GET() {
       .orderBy(desc(predicciones.id))
       .limit(60);
 
-    // Estado en vivo de las pendientes (una sola llamada a la API) + verificación automática
     const pend = rows.filter((r) => r.estado === "pendiente" && r.matchId);
-    const ids = [...new Set(pend.map((r) => r.matchId as number))].slice(0, 30);
-    const matches = await getMatchesByIds(ids);
-    const byId = new Map(matches.map((m) => [m.id, m]));
+
+    const futbolIds = [
+      ...new Set(
+        pend
+          .filter((r) => (r.liga ?? "football") === "football")
+          .map((r) => r.matchId as number),
+      ),
+    ].slice(0, 30);
+
+    const otros = pend.filter((r) => (r.liga ?? "football") !== "football");
+    const porDeporte = new Map<string, number[]>();
+    for (const r of otros) {
+      const sid = r.liga ?? "football";
+      const arr = porDeporte.get(sid) ?? [];
+      arr.push(r.matchId as number);
+      porDeporte.set(sid, arr);
+    }
+
+    const [matchesFutbol, ...matchesOtros] = await Promise.all([
+      getMatchesByIds(futbolIds),
+      ...Array.from(porDeporte.entries()).map(async ([sid, ids]) => {
+        const sport = getSport(sid);
+        if (!sport) return { sid, fixtures: [] as Awaited<ReturnType<typeof getFixture>>[] };
+        const fixtures = await Promise.all(ids.map((id) => getFixture(sport, id)));
+        return { sid, fixtures };
+      }),
+    ]);
+
+    const byIdFutbol = new Map(matchesFutbol.map((m) => [m.id, m]));
+    const byIdOtros = new Map<
+      string,
+      Map<number, NonNullable<Awaited<ReturnType<typeof getFixture>>>>
+    >();
+    for (const { sid, fixtures } of matchesOtros) {
+      const map = new Map<number, NonNullable<Awaited<ReturnType<typeof getFixture>>>>();
+      for (const f of fixtures) if (f) map.set(f.id, f);
+      byIdOtros.set(sid, map);
+    }
 
     const items = [];
     for (const r of rows) {
@@ -47,45 +83,69 @@ export async function GET() {
         fa: number | null;
         utcDate: string;
       } | null = null;
-      const m = r.matchId ? byId.get(r.matchId) : undefined;
-      if (estado === "pendiente" && m) {
-        const fh = m.score?.fullTime?.home ?? null;
-        const fa = m.score?.fullTime?.away ?? null;
-        live = { status: m.status, fh, fa, utcDate: m.utcDate };
-        if (
-          m.status === "FINISHED" &&
-          fh != null &&
-          fa != null &&
-          r.mercado &&
-          r.seleccion
-        ) {
-          const ok = verificarSeleccion(r.mercado, r.seleccion, fh, fa);
-          if (ok !== null) {
-            estado = ok ? "acierto" : "fallo";
-            resultado = `${fh}-${fa}`;
-            try {
-              await db
-                .update(predicciones)
-                .set({
-                  estado,
-                  resultadoReal: resultado,
-                  verificadoEn: new Date().toISOString(),
-                  notificado: 1,
-                })
-                .where(
-                  and(
-                    eq(predicciones.id, r.id),
-                    eq(predicciones.estado, "pendiente"),
-                  ),
-                );
-            } catch (e) {
-              // Si el update falla, no rompemos la respuesta: el estado se
-              // recalculará en el siguiente poll.
-              console.error("verificar update failed", e);
+
+      const sportId = r.liga ?? "football";
+
+      if (estado === "pendiente" && r.matchId) {
+        if (sportId === "football") {
+          const m = byIdFutbol.get(r.matchId);
+          if (m) {
+            const fh = m.score?.fullTime?.home ?? null;
+            const fa = m.score?.fullTime?.away ?? null;
+            live = { status: m.status, fh, fa, utcDate: m.utcDate };
+            if (
+              m.status === "FINISHED" &&
+              fh != null &&
+              fa != null &&
+              r.mercado &&
+              r.seleccion
+            ) {
+              const ok = verificarSeleccion(
+                "football",
+                r.mercado,
+                r.seleccion,
+                fh,
+                fa,
+              );
+              if (ok !== null) {
+                estado = ok ? "acierto" : "fallo";
+                resultado = `${fh}-${fa}`;
+                await updateVerificacion(r.id, estado, resultado);
+              }
+            }
+          }
+        } else {
+          const map = byIdOtros.get(sportId);
+          const f = map?.get(r.matchId);
+          if (f) {
+            const fh = f.score?.fulltime?.home ?? null;
+            const fa = f.score?.fulltime?.away ?? null;
+            live = { status: f.status.short, fh, fa, utcDate: f.date };
+            const finished = ["FT", "AET", "PEN"].includes(f.status.short);
+            if (
+              finished &&
+              fh != null &&
+              fa != null &&
+              r.mercado &&
+              r.seleccion
+            ) {
+              const ok = verificarSeleccion(
+                sportId,
+                r.mercado,
+                r.seleccion,
+                fh,
+                fa,
+              );
+              if (ok !== null) {
+                estado = ok ? "acierto" : "fallo";
+                resultado = `${fh}-${fa}`;
+                await updateVerificacion(r.id, estado, resultado);
+              }
             }
           }
         }
       }
+
       const comp = getCompeticion(r.liga);
       items.push({
         id: r.id,
@@ -96,9 +156,13 @@ export async function GET() {
         liga: r.liga,
         ligaNombre: comp?.nombre ?? limpiarNombre(r.ligaNombre),
         mercado: r.mercado,
-        mercadoCorto: MERCADOS[r.mercado ?? ""]?.corto ?? r.mercado,
+        mercadoCorto: getMercado(sportId, r.mercado ?? "")?.corto ?? r.mercado,
         seleccion: r.seleccion,
-        seleccionLabel: etiquetaSeleccion(r.mercado ?? "", r.seleccion ?? ""),
+        seleccionLabel: etiquetaSeleccion(
+          sportId,
+          r.mercado ?? "",
+          r.seleccion ?? "",
+        ),
         cuota: r.cuota,
         prob: r.probSeleccion,
         estado,
@@ -110,6 +174,24 @@ export async function GET() {
   } catch (e) {
     console.error("GET /api/apuestas failed", e);
     return Response.json({ error: "Error interno" }, { status: 500 });
+  }
+}
+
+async function updateVerificacion(id: number, estado: string, resultado: string) {
+  try {
+    await db
+      .update(predicciones)
+      .set({
+        estado,
+        resultadoReal: resultado,
+        verificadoEn: new Date().toISOString(),
+        notificado: 1,
+      })
+      .where(
+        and(eq(predicciones.id, id), eq(predicciones.estado, "pendiente")),
+      );
+  } catch (e) {
+    console.error("verificar update failed", e);
   }
 }
 
@@ -125,24 +207,56 @@ export async function POST(req: Request) {
     await ready();
     const b = await req.json().catch(() => ({}));
     const matchId = Number(b.matchId);
+    const sportId = String(b.sportId ?? "football");
     const liga = String(b.liga ?? "");
     const mercado = String(b.mercado ?? "");
     const seleccion = String(b.seleccion ?? "");
+    const cuotaCasa = Number(b.cuotaCasa);
 
-    if (
-      !Number.isInteger(matchId) ||
-      !getCompeticion(liga) ||
-      !MERCADOS[mercado]
-    ) {
+    if (!Number.isInteger(matchId) || !getMercado(sportId, mercado)) {
       return Response.json({ error: "Datos inválidos" }, { status: 400 });
     }
-    if (!MERCADOS[mercado].opciones.some((o) => o.key === seleccion)) {
+    if (
+      !getMercado(sportId, mercado)?.opciones.some((o) => o.key === seleccion)
+    ) {
       return Response.json({ error: "Selección inválida" }, { status: 400 });
     }
 
-    const a = await getAnalisis(matchId, liga);
-    if (new Date(a.info.utcDate).getTime() <= Date.now()) {
-      return Response.json({ error: "El partido ya comenzó" }, { status: 409 });
+    let probModelo = 50;
+    let infoLocal = "";
+    let infoVisitante = "";
+    let ligaNombre = "";
+    let fecha = "";
+
+    if (sportId === "football") {
+      if (!getCompeticion(liga)) {
+        return Response.json({ error: "Liga inválida" }, { status: 400 });
+      }
+      const a = await getAnalisis(matchId, liga, "football");
+      if (new Date(a.info.utcDate).getTime() <= Date.now()) {
+        return Response.json({ error: "El partido ya comenzó" }, { status: 409 });
+      }
+      probModelo = probDeSeleccion("football", mercado, seleccion, a.prob);
+      infoLocal = a.info.home;
+      infoVisitante = a.info.away;
+      ligaNombre = a.info.ligaNombre;
+      fecha = a.info.fecha;
+    } else {
+      const sport = getSport(sportId);
+      if (!sport) {
+        return Response.json({ error: "Deporte inválido" }, { status: 400 });
+      }
+      const f = await getFixture(sport, matchId);
+      if (!f) {
+        return Response.json({ error: "Partido no encontrado" }, { status: 404 });
+      }
+      if (["1H", "2H", "HT", "ET", "P", "LIVE"].includes(f.status.short)) {
+        return Response.json({ error: "El partido ya comenzó" }, { status: 409 });
+      }
+      infoLocal = f.home.name;
+      infoVisitante = f.away.name;
+      ligaNombre = f.league.name;
+      fecha = f.date;
     }
 
     const dup = await db
@@ -164,10 +278,11 @@ export async function POST(req: Request) {
         { status: 409 },
       );
 
-    const p = probDeSeleccion(mercado, seleccion, a.prob);
-    const cuota = probACuota(p);
+    const cuotaFinal =
+      Number.isFinite(cuotaCasa) && cuotaCasa > 1
+        ? cuotaCasa
+        : probACuota(probModelo);
 
-    // username del usuario: primero en usuarios, si no en predicciones previas
     const me = await db
       .select({ u: predicciones.username })
       .from(predicciones)
@@ -180,33 +295,27 @@ export async function POST(req: Request) {
         userId: uid,
         username: me[0]?.u ?? null,
         matchId,
-        liga,
-        ligaNombre: a.info.ligaNombre,
-        local: a.info.home,
-        visitante: a.info.away,
-        fecha: a.info.fecha,
-        probLocal: a.prob["1"],
-        probEmpate: a.prob.X,
-        probVisitante: a.prob["2"],
-        probOver15: a.prob.over_15,
-        probOver25: a.prob.over_25,
-        probOver35: a.prob.over_35,
-        probAmbos: a.prob.ambos_marcan,
-        xgLocal: a.prob.xg_local,
-        xgVisitante: a.prob.xg_visitante,
-        golesTotal: a.prob.goles_total_medio,
+        liga: sportId === "football" ? liga : sportId,
+        ligaNombre,
+        local: infoLocal,
+        visitante: infoVisitante,
+        fecha,
         mercado,
         seleccion,
-        cuota,
-        probSeleccion: p,
+        cuota: cuotaFinal,
+        probSeleccion: probModelo,
         estado: "pendiente",
         creadaEn: new Date().toISOString(),
       })
       .returning({ id: predicciones.id });
 
-    return Response.json({ ok: true, id: ins[0].id, cuota, prob: p });
+    return Response.json({
+      ok: true,
+      id: ins[0].id,
+      cuota: cuotaFinal,
+      prob: probModelo,
+    });
   } catch (e) {
-    // Violación de índice único parcial → duplicado
     const code = (e as { code?: string }).code;
     if (code === "23505") {
       return Response.json(
