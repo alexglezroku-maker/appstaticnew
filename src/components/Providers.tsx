@@ -91,7 +91,6 @@ export default function Providers({ children }: { children: ReactNode }) {
       setUser(null);
       setResumen({ aciertos: 0, fallos: 0, pendientes: 0 });
     } catch {
-      // Si falla, al menos limpiamos estado local; la cookie puede seguir.
       setUser(null);
       setResumen({ aciertos: 0, fallos: 0, pendientes: 0 });
     }
