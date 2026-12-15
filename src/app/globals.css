@@ -59,7 +59,6 @@ body {
   font-family: var(--font-sans);
   overscroll-behavior-y: none;
   -webkit-font-smoothing: antialiased;
-  /* Evita saltos de layout al animar números */
   font-variant-numeric: tabular-nums;
 }
 
@@ -67,7 +66,6 @@ body {
 * { scrollbar-width: none; }
 *::-webkit-scrollbar { display: none; }
 
-/* Foco visible accesible (no en :active, sí en teclado) */
 :focus { outline: none; }
 :focus-visible {
   outline: 2px solid rgba(34, 211, 238, 0.7);
@@ -75,7 +73,6 @@ body {
   border-radius: 0.5rem;
 }
 
-/* --------------------------------------------------------------- Utilidades */
 .tnum { font-variant-numeric: tabular-nums; }
 
 .card {
@@ -136,7 +133,6 @@ body {
   animation: shimmer 1.6s linear infinite;
   border-radius: 1rem;
 }
-/* Skeleton con forma: úsalo como contenedor y mete .skeleton-line dentro */
 .skeleton-line { height: 0.75rem; border-radius: 0.5rem; }
 .skeleton-circle { border-radius: 9999px; }
 
@@ -160,7 +156,6 @@ body {
 .safe-b { padding-bottom: max(env(safe-area-inset-bottom), 0px); }
 .safe-t { padding-top: env(safe-area-inset-top); }
 
-/* ---------------------------------------------------- Preferencias del usuario */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
