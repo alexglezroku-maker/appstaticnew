@@ -172,4 +172,16 @@ self.addEventListener("notificationclick", (event) => {
 
 self.addEventListener("sync", (event) => {
   if (event.tag === "refresh-bets") {
-    event.wait
+    event.waitUntil(fetch("/api/apuestas").catch(() => undefined));
+  }
+});
+
+self.addEventListener("periodicsync", (event) => {
+  if (event.tag === "refresh-bets") {
+    event.waitUntil(fetch("/api/apuestas").catch(() => undefined));
+  }
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data === "SKIP_WAITING") self.skipWaiting();
+});
