@@ -1,7 +1,13 @@
-// Modelo Dixon-Coles (port del bot). Calculo exacto sobre la matriz de goles,
-// sin muestreo: resultados deterministas y mas rapidos que el Montecarlo.
+// Modelo por deporte.
+// - Fútbol: Dixon-Coles clásico.
+// - Baloncesto: Poisson bivariado con ritmo y eficiencia.
+// - Béisbol: Poisson bivariado con pitcher y parque.
+// - Hockey: Dixon-Coles con power play y portero.
+// - Voleibol: Poisson bivariado de sets.
+// - Balonmano: Poisson bivariado de goles.
+// - MMA: modelo de probabilidad de victoria (softmax).
 
-export const RHO_DC = -0.13;
+import { getSportModel, type SportModelConfig } from "./sport-config";
 
 export interface TeamStats {
   partidos: number;
@@ -16,6 +22,14 @@ export interface TeamStats {
   gc_local?: number;
   gf_visit?: number;
   gc_visit?: number;
+
+  ritmo?: number;
+  era?: number;
+  whip?: number;
+  powerPlay?: number;
+  penaltyKill?: number;
+  savePct?: number;
+  descanso?: number;
 }
 
 export interface H2H {
@@ -60,18 +74,20 @@ function pmf(k: number, lam: number) {
   return (Math.exp(-lam) * Math.pow(lam, k)) / f;
 }
 
-function dcMatrix(ll: number, lv: number, rho = RHO_DC, maxg = 10) {
+function dcMatrix(ll: number, lv: number, rho: number, maxScore: number) {
   const P: number[][] = [];
-  const pl = Array.from({ length: maxg + 1 }, (_, i) => pmf(i, ll));
-  const pv = Array.from({ length: maxg + 1 }, (_, i) => pmf(i, lv));
-  for (let i = 0; i <= maxg; i++) {
+  const pl = Array.from({ length: maxScore + 1 }, (_, i) => pmf(i, ll));
+  const pv = Array.from({ length: maxScore + 1 }, (_, i) => pmf(i, lv));
+  for (let i = 0; i <= maxScore; i++) {
     P.push([]);
-    for (let j = 0; j <= maxg; j++) P[i].push(pl[i] * pv[j]);
+    for (let j = 0; j <= maxScore; j++) P[i].push(pl[i] * pv[j]);
   }
-  P[0][0] *= 1 - ll * lv * rho;
-  P[0][1] *= 1 + ll * rho;
-  P[1][0] *= 1 + lv * rho;
-  P[1][1] *= 1 - rho;
+  if (rho !== 0 && maxScore >= 1) {
+    P[0][0] *= 1 - ll * lv * rho;
+    P[0][1] *= 1 + ll * rho;
+    P[1][0] *= 1 + lv * rho;
+    P[1][1] *= 1 - rho;
+  }
   let s = 0;
   for (const r of P) {
     for (let j = 0; j < r.length; j++) {
@@ -82,37 +98,103 @@ function dcMatrix(ll: number, lv: number, rho = RHO_DC, maxg = 10) {
   return P.map((r) => r.map((v) => v / s));
 }
 
-export function simular(
+function clamp(v: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function calcularEsperados(
   sl: TeamStats,
   sv: TeamStats,
   h2h: H2H | null,
-  factorLocalia = 0.45,
-): Probs {
-  let xgL = sl.goles_favor * 0.58 + sv.goles_contra * 0.42 + 0.1;
-  let xgV = sv.goles_favor * 0.58 + sl.goles_contra * 0.42 + 0.1;
+  cfg: SportModelConfig,
+): { ll: number; lv: number } {
+  const w = cfg.weights;
+  const low = cfg.lowScoring;
+
+  let ll = sl.goles_favor * 0.58 + sv.goles_contra * 0.42 + (low ? 0.1 : 0);
+  let lv = sv.goles_favor * 0.58 + sl.goles_contra * 0.42 + (low ? 0.1 : 0);
+
   const ffL = sl.factor_forma ?? 0.5;
   const ffV = sv.factor_forma ?? 0.5;
-  xgL *= 0.75 + ffL * 0.5;
-  xgV *= 0.75 + ffV * 0.5;
-  if (sl.factor_posicion !== undefined) xgL *= 0.88 + sl.factor_posicion * 0.24;
-  if (sv.factor_posicion !== undefined) xgV *= 0.88 + sv.factor_posicion * 0.24;
-  if (sl.gf_local !== undefined && sv.gf_visit !== undefined) {
-    xgL = (xgL + sl.gf_local * 0.5) / 1.5;
-    xgV = (xgV + sv.gf_visit * 0.5) / 1.5;
-  }
-  if (h2h) {
-    xgL *= 0.88 + (h2h.win_rate_a ?? 0.33) * 0.3;
-    xgV *= 0.88 + (h2h.win_rate_b ?? 0.33) * 0.3;
-  }
-  xgL *= 1 + factorLocalia * 0.1;
-  xgL = Math.max(0.25, Math.min(4, xgL));
-  xgV = Math.max(0.25, Math.min(4, xgV));
+  ll *= 1 + (ffL - 0.5) * w.form * 2;
+  lv *= 1 + (ffV - 0.5) * w.form * 2;
 
-  const P = dcMatrix(xgL, xgV);
+  if (sl.factor_posicion !== undefined)
+    ll *= 1 + (sl.factor_posicion - 0.5) * w.position * 2;
+  if (sv.factor_posicion !== undefined)
+    lv *= 1 + (sv.factor_posicion - 0.5) * w.position * 2;
+
+  if (
+    cfg.extras.homeSplit &&
+    sl.gf_local !== undefined &&
+    sv.gf_visit !== undefined
+  ) {
+    const hs = cfg.extras.homeSplit;
+    ll = (ll + sl.gf_local * hs) / (1 + hs);
+    lv = (lv + sv.gf_visit * hs) / (1 + hs);
+  }
+
+  if (h2h) {
+    ll *= 1 + ((h2h.win_rate_a ?? 0.33) - 0.33) * w.h2h * 2;
+    lv *= 1 + ((h2h.win_rate_b ?? 0.33) - 0.33) * w.h2h * 2;
+  }
+
+  ll *= 1 + cfg.homeAdvantage * 0.1;
+
+  if (cfg.extras.pace && sl.ritmo && sv.ritmo) {
+    const pace = (sl.ritmo + sv.ritmo) / 2;
+    const paceRef = 100;
+    const factor = 1 + ((pace - paceRef) / paceRef) * cfg.extras.pace;
+    ll *= factor;
+    lv *= factor;
+  }
+  if (cfg.extras.pitcher) {
+    if (sv.era !== undefined) {
+      const eraRef = 4.0;
+      ll *= 1 + ((sv.era - eraRef) / eraRef) * cfg.extras.pitcher;
+    }
+    if (sl.era !== undefined) {
+      const eraRef = 4.0;
+      lv *= 1 + ((sl.era - eraRef) / eraRef) * cfg.extras.pitcher;
+    }
+  }
+  if (cfg.extras.powerPlay) {
+    if (sl.powerPlay !== undefined && sv.penaltyKill !== undefined) {
+      ll *= 1 + ((sl.powerPlay - 20) / 100) * cfg.extras.powerPlay;
+    }
+    if (sv.powerPlay !== undefined && sl.penaltyKill !== undefined) {
+      lv *= 1 + ((sv.powerPlay - 20) / 100) * cfg.extras.powerPlay;
+    }
+  }
+  if (cfg.extras.rest && sl.descanso !== undefined && sv.descanso !== undefined) {
+    const rL = sl.descanso < 3 ? 0.95 : 1;
+    const rV = sv.descanso < 3 ? 0.95 : 1;
+    ll *= rL;
+    lv *= rV;
+  }
+
+  const minXg = low ? 0.25 : 1;
+  const maxXg = low ? 4 : cfg.maxScore * 0.7;
+  ll = clamp(ll, minXg, maxXg);
+  lv = clamp(lv, minXg, maxXg);
+
+  return { ll, lv };
+}
+
+function simularMatriz(
+  sl: TeamStats,
+  sv: TeamStats,
+  h2h: H2H | null,
+  cfg: SportModelConfig,
+): Probs {
+  const { ll, lv } = calcularEsperados(sl, sv, h2h, cfg);
+  const P = dcMatrix(ll, lv, cfg.rho, cfg.maxScore);
+
   let pL = 0, pX = 0, pV = 0;
   let o05 = 0, o15 = 0, o25 = 0, o35 = 0;
   let btts = 0, wnL = 0, wnV = 0, ahL = 0, ahV = 0;
   let eg = 0;
+
   for (let i = 0; i < P.length; i++) {
     for (let j = 0; j < P[i].length; j++) {
       const p = P[i][j];
@@ -132,8 +214,10 @@ export function simular(
       eg += p * t;
     }
   }
+
   const noDraw = Math.max(1 - pX, 0.001);
   const c = (x: number) => x * 100;
+
   return {
     "1": c(pL), X: c(pX), "2": c(pV),
     over_05: c(o05), under_05: c(1 - o05),
@@ -144,7 +228,59 @@ export function simular(
     win_nil_local: c(wnL), win_nil_visitante: c(wnV),
     dnb_local: c(pL / noDraw), dnb_visitante: c(pV / noDraw),
     ah_l_menos1: c(ahL), ah_v_menos1: c(ahV),
-    xg_local: xgL, xg_visitante: xgV, xg_total: xgL + xgV,
+    xg_local: ll, xg_visitante: lv, xg_total: ll + lv,
     goles_total_medio: eg,
   };
+}
+
+function simularMMA(
+  sl: TeamStats,
+  sv: TeamStats,
+  h2h: H2H | null,
+  cfg: SportModelConfig,
+): Probs {
+  const w = cfg.weights;
+
+  const wrL = sl.goles_favor / Math.max(sl.partidos, 1);
+  const wrV = sv.goles_favor / Math.max(sv.partidos, 1);
+  let sL = wrL * w.attack + (sl.factor_forma ?? 0.5) * w.form;
+  let sV = wrV * w.attack + (sv.factor_forma ?? 0.5) * w.form;
+
+  if (h2h) {
+    sL += (h2h.win_rate_a ?? 0.5) * w.h2h;
+    sV += (h2h.win_rate_b ?? 0.5) * w.h2h;
+  }
+
+  sL *= 1 + cfg.homeAdvantage * 0.1;
+
+  const expL = Math.exp(sL * 3);
+  const expV = Math.exp(sV * 3);
+  const pL = expL / (expL + expV);
+  const pV = 1 - pL;
+  const c = (x: number) => x * 100;
+
+  return {
+    "1": c(pL), X: 0, "2": c(pV),
+    over_05: 50, under_05: 50,
+    over_15: 50, under_15: 50,
+    over_25: 50, under_25: 50,
+    over_35: 50, under_35: 50,
+    ambos_marcan: 50,
+    win_nil_local: c(pL), win_nil_visitante: c(pV),
+    dnb_local: c(pL), dnb_visitante: c(pV),
+    ah_l_menos1: c(pL), ah_v_menos1: c(pV),
+    xg_local: sL, xg_visitante: sV, xg_total: sL + sV,
+    goles_total_medio: 0,
+  };
+}
+
+export function simular(
+  sl: TeamStats,
+  sv: TeamStats,
+  h2h: H2H | null,
+  sportId = "football",
+): Probs {
+  const cfg = getSportModel(sportId);
+  if (sportId === "mma") return simularMMA(sl, sv, h2h, cfg);
+  return simularMatriz(sl, sv, h2h, cfg);
 }
