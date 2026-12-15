@@ -12,11 +12,6 @@ function initials(name: string) {
     .toUpperCase();
 }
 
-/**
- * Logo de equipo / competición.
- * - Fondo claro fijo (como antes) para no depender de CORS del CDN.
- * - Fallback a iniciales si la imagen falla.
- */
 export default function Crest({
   src,
   name,
