@@ -9,8 +9,6 @@ if (!databaseUrl) {
 
 const isProd = process.env.NODE_ENV === "production";
 
-// En serverless (Vercel, etc.) cada lambda crea su propio pool.
-// Ajusta max según tu proveedor de Postgres.
 const pool =
   (globalThis as typeof globalThis & { __arenaNextJsPostgresqlPool?: Pool })
     .__arenaNextJsPostgresqlPool ??
@@ -20,7 +18,6 @@ const pool =
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
     statement_timeout: 15_000,
-    // SSL: si la URL trae sslmode=require, pg lo respeta; si no, lo forzamos en prod
     ssl:
       isProd && !/[?&]sslmode=/.test(databaseUrl)
         ? { rejectUnauthorized: false }
