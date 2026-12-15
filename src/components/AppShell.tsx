@@ -9,10 +9,13 @@ import { useAuth } from "./Providers";
 const TABS = [
   { href: "/", label: "Inicio", icon: House, match: (p: string) => p === "/" },
   {
-    href: "/ligas",
-    label: "Ligas",
+    href: "/deportes",
+    label: "Deportes",
     icon: Trophy,
-    match: (p: string) => p.startsWith("/ligas") || p.startsWith("/partido"),
+    match: (p: string) =>
+      p.startsWith("/deportes") ||
+      p.startsWith("/partido") ||
+      p.startsWith("/ligas"),
   },
   {
     href: "/apuestas",
@@ -24,7 +27,8 @@ const TABS = [
     href: "/perfil",
     label: "Perfil",
     icon: CircleUserRound,
-    match: (p: string) => p.startsWith("/perfil") || p.startsWith("/terminos"),
+    match: (p: string) =>
+      p.startsWith("/perfil") || p.startsWith("/terminos"),
   },
 ];
 
