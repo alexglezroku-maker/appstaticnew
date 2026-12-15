@@ -1,7 +1,6 @@
 // Zona horaria única para toda la app. Cambia aquí si tu público es otro.
 export const TZ = "Europe/Madrid";
 
-/** Hora corta: "21:00" */
 export const hora = (iso: string) =>
   new Date(iso).toLocaleTimeString("es", {
     hour: "2-digit",
@@ -9,12 +8,10 @@ export const hora = (iso: string) =>
     timeZone: TZ,
   });
 
-/** Día relativo: "Hoy" / "Mañana" / "lun, 21 abr" */
 export const diaLargo = (iso: string) => {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return "?";
 
-  // Comparamos por fecha en la TZ de la app, no en la del navegador.
   const fmt = (x: Date) =>
     new Intl.DateTimeFormat("en-CA", {
       timeZone: TZ,
@@ -36,7 +33,6 @@ export const diaLargo = (iso: string) => {
   }).format(d);
 };
 
-/** Fecha completa para cabeceras: "sáb, 21 abr, 21:00" */
 export const fechaLocal = (iso: string) =>
   new Intl.DateTimeFormat("es", {
     weekday: "short",
@@ -47,7 +43,6 @@ export const fechaLocal = (iso: string) =>
     timeZone: TZ,
   }).format(new Date(iso));
 
-/** Formato legado del bot: "dd/mm HH:MM" en UTC-4. */
 export const fechaAjustada = (iso: string) => {
   const d = new Date(new Date(iso).getTime() - 4 * 3600000);
   if (isNaN(d.getTime())) return "?";
@@ -55,7 +50,6 @@ export const fechaAjustada = (iso: string) => {
   return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
 };
 
-/** Etiqueta de TZ para mostrar junto a horas, p. ej. "CET". */
 export const tzLabel = (iso: string) => {
   const parts = new Intl.DateTimeFormat("es", {
     timeZone: TZ,
