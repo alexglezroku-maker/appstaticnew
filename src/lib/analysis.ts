@@ -1,4 +1,11 @@
-import { cacheGet, cacheSet, fechaAjustada, getMatch, h2hEquipos, statsEquipo } from "./football";
+import {
+  cacheGet,
+  cacheSet,
+  fechaAjustada,
+  getMatch,
+  h2hEquipos,
+  statsEquipo,
+} from "./football";
 import { simular, type H2H, type Probs, type TeamStats } from "./model";
 import { getCompeticion } from "./competitions";
 import { gemini } from "./ai";
@@ -23,6 +30,7 @@ export interface Analisis {
   h2h: H2H | null;
   ia: string | null;
   generado: number;
+  sportId?: string;
 }
 
 export class AnalisisError extends Error {
@@ -33,13 +41,14 @@ export class AnalisisError extends Error {
 
 const TTL_ANALISIS = 3 * 3600;
 
-function promptIA(a: Omit<Analisis, "ia" | "generado">) {
+function promptIA(a: Omit<Analisis, "ia" | "generado">, sportId: string) {
   const { info, prob, homeStats: sl, awayStats: sv, h2h } = a;
   const h2hTxt = h2h
     ? `${h2h.wins_a}V ${info.home}, ${h2h.draws}E, ${h2h.wins_b}V ${info.away} en ${h2h.partidos} duelos`
     : "Sin historial";
-  const f = (s: TeamStats) => `forma ${(s.factor_forma * 100).toFixed(0)}%, pos ${s.posicion ?? "-"}, GF ${s.goles_favor.toFixed(2)}, GC ${s.goles_contra.toFixed(2)}`;
-  return `Eres Max, analista profesional. EXPLICA este análisis ya calculado. NUNCA inventes números.
+  const f = (s: TeamStats) =>
+    `forma ${(s.factor_forma * 100).toFixed(0)}%, pos ${s.posicion ?? "-"}, GF ${s.goles_favor.toFixed(2)}, GC ${s.goles_contra.toFixed(2)}`;
+  return `Eres Max, analista profesional de ${sportId}. EXPLICA este análisis ya calculado. NUNCA inventes números.
 PARTIDO: ${info.home} vs ${info.away}
 1X2: ${prob["1"].toFixed(1)}% / ${prob.X.toFixed(1)}% / ${prob["2"].toFixed(1)}%
 xG: ${prob.xg_local.toFixed(2)} vs ${prob.xg_visitante.toFixed(2)} (total ${prob.xg_total.toFixed(2)})
@@ -50,8 +59,12 @@ H2H: ${h2hTxt}
 2-3 frases interpretando. Menciona mercado más respaldado. Si hay contradicción, "Ojo:". Máx 80 palabras. Español. Sin markdown.`;
 }
 
-export async function getAnalisis(matchId: number, liga: string): Promise<Analisis> {
-  const key = `app:analisis:${matchId}`;
+export async function getAnalisis(
+  matchId: number,
+  liga: string,
+  sportId = "football",
+): Promise<Analisis> {
+  const key = `app:analisis:${sportId}:${matchId}`;
   const c = await cacheGet<Analisis>(key, TTL_ANALISIS);
   if (c) return c;
 
@@ -66,8 +79,12 @@ export async function getAnalisis(matchId: number, liga: string): Promise<Analis
       POSTPONED: "Este partido fue aplazado",
       CANCELLED: "Este partido fue cancelado",
     };
-    throw new AnalisisError(msg[match.status] ?? `Partido no disponible (${match.status})`, 409);
+    throw new AnalisisError(
+      msg[match.status] ?? `Partido no disponible (${match.status})`,
+      409,
+    );
   }
+
   const comp = getCompeticion(liga);
   const info = {
     matchId,
@@ -82,14 +99,17 @@ export async function getAnalisis(matchId: number, liga: string): Promise<Analis
     liga,
     ligaNombre: comp?.nombre ?? "Competición",
   };
+
   const sl = await statsEquipo(info.homeId, liga, "home");
   if (!sl) throw new AnalisisError(`Sin estadísticas de ${info.home}`, 422);
   const sv = await statsEquipo(info.awayId, liga, "away");
   if (!sv) throw new AnalisisError(`Sin estadísticas de ${info.away}`, 422);
   const h2h = await h2hEquipos(info.homeId, info.awayId, liga, 10);
-  const prob = simular(sl, sv, h2h);
-  const base = { info, prob, homeStats: sl, awayStats: sv, h2h };
-  const ia = await gemini(promptIA(base));
+
+  const prob = simular(sl, sv, h2h, sportId);
+  const base = { info, prob, homeStats: sl, awayStats: sv, h2h, sportId };
+  const ia = await gemini(promptIA(base, sportId));
+
   const res: Analisis = { ...base, ia, generado: Date.now() };
   await cacheSet(key, res);
   return res;
