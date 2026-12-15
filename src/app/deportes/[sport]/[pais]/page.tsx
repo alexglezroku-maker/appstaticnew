@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ErrorBox } from "@/components/ui";
+import SearchInput from "@/components/SearchInput";
+import { matches } from "@/lib/normalize";
 
 interface Competicion {
   id: number;
@@ -16,15 +19,35 @@ interface Competicion {
 export default function Competiciones() {
   const { sport, pais } = useParams<{ sport: string; pais: string }>();
   const [comps, setComps] = useState<Competicion[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
 
   useEffect(() => {
+    if (!sport || !pais) return;
+    setError(null);
+    setComps(null);
     fetch(
       `/api/sports/${sport}/paises/${encodeURIComponent(pais)}/ligas`,
+      { cache: "no-store" },
     )
-      .then((r) => r.json())
-      .then((j) => setComps(j.competiciones ?? []))
-      .catch(() => setComps([]));
+      .then(async (r) => {
+        const text = await r.text();
+        let j: { competiciones?: Competicion[]; error?: string } = {};
+        try {
+          j = text ? JSON.parse(text) : {};
+        } catch {
+          throw new Error(`Respuesta no JSON (status ${r.status})`);
+        }
+        if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
+        setComps(j.competiciones ?? []);
+      })
+      .catch((e) => setError((e as Error).message));
   }, [sport, pais]);
+
+  const filtradas = useMemo(() => {
+    if (!comps) return null;
+    return comps.filter((c) => matches(c.name, q));
+  }, [comps, q]);
 
   return (
     <div>
@@ -39,11 +62,22 @@ export default function Competiciones() {
         {decodeURIComponent(pais)} · {sport}
       </p>
 
-      <div className="mt-6 grid grid-cols-2 gap-3">
-        {!comps &&
-          [0, 1, 2, 3].map((i) => <div key={i} className="skeleton h-24" />)}
+      <div className="mt-4">
+        <SearchInput
+          value={q}
+          onChange={setQ}
+          placeholder="Buscar competición…"
+        />
+      </div>
 
-        {comps?.map((c, i) => {
+      <div className="mt-4 space-y-2.5">
+        {error && <ErrorBox message={error} onRetry={() => location.reload()} />}
+
+        {!comps &&
+          !error &&
+          [0, 1, 2, 3].map((i) => <div key={i} className="skeleton h-20" />)}
+
+        {filtradas?.map((c, i) => {
           const season = c.seasons?.length ? Math.max(...c.seasons) : null;
           return (
             <Link
@@ -53,7 +87,7 @@ export default function Competiciones() {
                   ? `/deportes/${sport}/${encodeURIComponent(pais)}/${c.id}?season=${season}`
                   : "#"
               }
-              className="card card-hover animate-fade-up flex flex-col gap-3 p-4"
+              className="card card-hover animate-fade-up flex items-center gap-3 p-4"
               style={{ animationDelay: `${Math.min(i, 8) * 30}ms` }}
             >
               {c.logo ? (
@@ -70,17 +104,22 @@ export default function Competiciones() {
                   {c.name.slice(0, 2).toUpperCase()}
                 </span>
               )}
-              <div>
-                <p className="text-[14px] font-semibold leading-tight">{c.name}</p>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[14px] font-semibold leading-tight">
+                  {c.name}
+                </p>
                 <p className="mt-0.5 text-[11px] text-mute">{c.type}</p>
               </div>
+              <ChevronRight size={16} className="text-mute" aria-hidden />
             </Link>
           );
         })}
 
-        {comps && comps.length === 0 && (
-          <div className="card col-span-2 p-6 text-center text-sm text-mute">
-            Sin competiciones disponibles.
+        {filtradas && filtradas.length === 0 && !error && (
+          <div className="card p-6 text-center text-sm text-mute">
+            {q
+              ? `Sin resultados para “${q}”.`
+              : "Sin competiciones disponibles."}
           </div>
         )}
       </div>
