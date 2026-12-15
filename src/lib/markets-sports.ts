@@ -278,3 +278,15 @@ export function verificarSeleccion(
   }
   return null;
 }
+
+/* ------------------------------------------------------------------ cuotas */
+export const MARGEN_CASA = 0.07;
+export const CUOTA_MIN = 1.01;
+export const CUOTA_MAX = 100.0;
+
+export function probACuota(p: number | null | undefined) {
+  if (p == null || p <= 0) return CUOTA_MAX;
+  if (p >= 99) p = 99;
+  const c = (100 / p) * (1 - MARGEN_CASA);
+  return Math.round(Math.max(CUOTA_MIN, Math.min(CUOTA_MAX, c)) * 100) / 100;
+}
