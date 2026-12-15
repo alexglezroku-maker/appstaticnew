@@ -7,17 +7,19 @@ import { ready } from "./ready";
 
 const COOKIE = "ms_session";
 
-// En producción, SESSION_SECRET es obligatorio. Nunca uses el default.
 const SECRET = (() => {
   const s = process.env.SESSION_SECRET || process.env.TELEGRAM_TOKEN;
   if (s) return s;
   if (process.env.NODE_ENV === "production") {
-    throw new Error("SESSION_SECRET (o TELEGRAM_TOKEN) es obligatorio en producción");
+    throw new Error(
+      "SESSION_SECRET (o TELEGRAM_TOKEN) es obligatorio en producción",
+    );
   }
   return "maxstats-dev-secret-change-me";
 })();
 
-const mac = (v: string) => createHmac("sha256", SECRET).update(v).digest("base64url");
+const mac = (v: string) =>
+  createHmac("sha256", SECRET).update(v).digest("base64url");
 
 export async function setSession(userId: number) {
   const h = await headers();
