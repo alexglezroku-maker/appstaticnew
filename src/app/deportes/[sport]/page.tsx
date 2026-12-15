@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ErrorBox } from "@/components/ui";
+import SearchInput from "@/components/SearchInput";
+import { matches } from "@/lib/normalize";
 
 interface Pais {
   name: string;
@@ -16,18 +18,31 @@ export default function Paises() {
   const { sport } = useParams<{ sport: string }>();
   const [paises, setPaises] = useState<Pais[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
 
   useEffect(() => {
+    if (!sport) return;
     setError(null);
     setPaises(null);
-    fetch(`/api/sports/${sport}/paises`)
+    fetch(`/api/sports/${sport}/paises`, { cache: "no-store" })
       .then(async (r) => {
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.error || "No se pudieron cargar los países");
+        const text = await r.text();
+        let j: { paises?: Pais[]; error?: string } = {};
+        try {
+          j = text ? JSON.parse(text) : {};
+        } catch {
+          throw new Error(`Respuesta no JSON (status ${r.status})`);
+        }
+        if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
         setPaises(j.paises ?? []);
       })
       .catch((e) => setError((e as Error).message));
   }, [sport]);
+
+  const filtrados = useMemo(() => {
+    if (!paises) return null;
+    return paises.filter((p) => matches(p.name, q));
+  }, [paises, q]);
 
   return (
     <div>
@@ -40,14 +55,22 @@ export default function Paises() {
       <h1 className="text-2xl font-bold tracking-tight capitalize">{sport}</h1>
       <p className="mt-1 text-sm text-mute">Elige un país.</p>
 
-      <div className="mt-6 space-y-2.5">
+      <div className="mt-4">
+        <SearchInput
+          value={q}
+          onChange={setQ}
+          placeholder="Buscar país…"
+        />
+      </div>
+
+      <div className="mt-4 space-y-2.5">
         {error && <ErrorBox message={error} onRetry={() => location.reload()} />}
 
         {!paises &&
           !error &&
           [0, 1, 2, 3, 4].map((i) => <div key={i} className="skeleton h-14" />)}
 
-        {paises?.map((p, i) => (
+        {filtrados?.map((p, i) => (
           <Link
             key={p.name}
             href={`/deportes/${sport}/${encodeURIComponent(p.name)}`}
@@ -63,9 +86,11 @@ export default function Paises() {
           </Link>
         ))}
 
-        {paises && paises.length === 0 && !error && (
+        {filtrados && filtrados.length === 0 && !error && (
           <div className="card p-6 text-center text-sm text-mute">
-            Sin países disponibles para este deporte.
+            {q
+              ? `Sin resultados para “${q}”.`
+              : "Sin países disponibles para este deporte."}
           </div>
         )}
       </div>
